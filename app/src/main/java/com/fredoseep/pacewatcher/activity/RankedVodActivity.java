@@ -17,6 +17,14 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import android.view.ViewConfiguration;
+
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import androidx.webkit.JavaScriptReplyProxy;
+
+import java.util.Collections;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -37,10 +45,25 @@ public class RankedVodActivity extends AppCompatActivity {
     private MatchMarkerBar markerBar;
     private TextView status;
     private LinearLayout overlay;
+    private View touchShield;
+    private JavaScriptReplyProxy speedProxy;
+    private boolean speedHeld;
     private final Runnable hideControls = () -> {
         if (overlay != null) overlay.setVisibility(View.GONE);
     };
+    private final Runnable startDoubleSpeed = () -> {
+        if (speedProxy == null) {
+            Toast.makeText(this, "当前 Twitch 播放器未开放倍速控制", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        speedHeld = true;
+        speedProxy.postMessage("2");
+        handler.removeCallbacks(hideControls);
+        status.setText("2× 快进中");
+        overlay.setVisibility(View.VISIBLE);
+    };
     private boolean playerReady;
+    private boolean hasPlayed;
     private boolean initialPositionApplied;
     private String videoId;
     private long initialPositionMs;
@@ -52,7 +75,7 @@ public class RankedVodActivity extends AppCompatActivity {
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (webView == null) return;
-            webView.evaluateJavascript("(function(){if(!window.matchPlayer||!window.matchReady)return null;return JSON.stringify({p:window.matchPlayer.getCurrentTime(),d:window.matchPlayer.getDuration()});})()", value -> {
+            webView.evaluateJavascript("(function(){if(!window.matchPlayer||!window.matchReady)return null;if(window.lockHighestQuality&&Date.now()-window.lastQualityCheck>5000){window.lastQualityCheck=Date.now();window.lockHighestQuality();}return JSON.stringify({p:window.matchPlayer.getCurrentTime(),d:window.matchPlayer.getDuration(),paused:window.matchPlayer.isPaused()});})()", value -> {
                 try {
                     if (value != null && !"null".equals(value)) {
                         String json = new JSONArray("[" + value + "]").getString(0);
@@ -61,6 +84,8 @@ public class RankedVodActivity extends AppCompatActivity {
                         double d = progress.optDouble("d", 0);
                         if (Double.isFinite(p) && Double.isFinite(d) && d > 0) {
                             playerReady = true;
+                            if (!progress.optBoolean("paused", true)) hasPlayed = true;
+                            if (hasPlayed && touchShield != null) touchShield.setVisibility(View.VISIBLE);
                             durationMs = (long) (d * 1000);
                             if (!initialPositionApplied) {
                                 initialPositionApplied = true;
@@ -124,10 +149,37 @@ public class RankedVodActivity extends AppCompatActivity {
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient());
+        installSpeedBridge(); // 必须在网页及 Twitch 子 frame 加载前安装
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
+        // 视频主体由透明层接收触摸；底部留给 Twitch 原生进度条与设置。
+        touchShield = new View(this);
+        FrameLayout.LayoutParams shieldParams = new FrameLayout.LayoutParams(-1, -1);
+        shieldParams.bottomMargin = dp(80);
+        root.addView(touchShield, shieldParams);
+        touchShield.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    showControls();
+                    handler.postDelayed(startDoubleSpeed, ViewConfiguration.getLongPressTimeout());
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(startDoubleSpeed);
+                    if (speedHeld) {
+                        speedHeld = false;
+                        if (speedProxy != null) speedProxy.postMessage("restore");
+                        showControls();
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        // 首次播放前允许点击 Twitch 自带的中央播放按钮。
+        touchShield.setVisibility(View.GONE);
         webView.setOnTouchListener((v, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) showControls();
-            return false; // 触摸继续交给 Twitch 播放器
+            return false;
         });
 
         overlay = new LinearLayout(this);
@@ -177,11 +229,48 @@ public class RankedVodActivity extends AppCompatActivity {
                 + "<script src='https://player.twitch.tv/js/embed/v1.js'></script></head><body><div id='player'></div><script>"
                 + "window.matchReady=false;window.matchPlayer=new Twitch.Player('player',{width:'100%',height:'100%',"
                 + "video:'v" + videoId + "',parent:['localhost'],autoplay:false,time:'" + twitchTime(start) + "'});"
-                + "window.matchPlayer.addEventListener(Twitch.Player.READY,function(){window.matchReady=true;});"
+                + "window.lastQualityCheck=0;window.lockHighestQuality=function(){try{"
+                + "var player=window.matchPlayer,qualities=player.getQualities();if(!qualities||!qualities.length)return;"
+                + "var best=qualities.indexOf('chunked')>=0?'chunked':null,bestScore=-1;"
+                + "if(!best){qualities.forEach(function(q){var m=/^(\\d+)p(\\d*)$/.exec(q);"
+                + "if(m){var score=Number(m[1])*1000+Number(m[2]||0);if(score>bestScore){best=q;bestScore=score;}}});}"
+                + "if(best&&player.getQuality()!==best)player.setQuality(best);"
+                + "}catch(e){console.warn('无法设置 Twitch 最高画质',e);}};"
+                + "window.matchPlayer.addEventListener(Twitch.Player.READY,function(){window.matchReady=true;window.lockHighestQuality();});"
+                + "window.matchPlayer.addEventListener(Twitch.Player.PLAYING,window.lockHighestQuality);"
                 + "</script></body></html>";
         // parent 必须与加载页面的域名一致。此 HTML 仅加载在本应用的 localhost 来源中。
         webView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
         handler.post(poll);
+    }
+
+    private void installSpeedBridge() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        try {
+            java.util.Set<String> origins = Collections.singleton("https://*.twitch.tv");
+            WebViewCompat.addWebMessageListener(webView, "speedBridge", origins,
+                    (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
+                        if (isMainFrame || sourceOrigin == null) return;
+                        String data = message.getData();
+                        if ("ready".equals(data)) {
+                            runOnUiThread(() -> speedProxy = replyProxy);
+                        } else if ("rate:2".equals(data) || "rate:restore".equals(data)) {
+                            android.util.Log.d("RankedVodActivity", "Twitch frame playback " + data);
+                        }
+                    });
+            String script = "(function(){var previous=1;function locate(){var video=document.querySelector('video');"
+                    + "if(!video)return false;if(window.__rankedSpeedBound)return true;window.__rankedSpeedBound=true;"
+                    + "speedBridge.onmessage=function(event){var v=document.querySelector('video');if(!v)return;"
+                    + "if(event.data==='2'){previous=v.playbackRate;v.playbackRate=2;speedBridge.postMessage('rate:'+v.playbackRate);}"
+                    + "else if(event.data==='restore'){v.playbackRate=previous;speedBridge.postMessage('rate:restore');}};"
+                    + "speedBridge.postMessage('ready');return true;}"
+                    + "if(!locate()){var observer=new MutationObserver(function(){if(locate())observer.disconnect();});"
+                    + "observer.observe(document,{childList:true,subtree:true});}})();";
+            WebViewCompat.addDocumentStartJavaScript(webView, script, origins);
+        } catch (RuntimeException e) {
+            android.util.Log.w("RankedVodActivity", "无法安装 Twitch 子 frame 倍速脚本", e);
+        }
     }
 
     private static String parseTwitchVideoId(String url) {
@@ -229,7 +318,7 @@ public class RankedVodActivity extends AppCompatActivity {
         if (overlay == null) return;
         overlay.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideControls);
-        handler.postDelayed(hideControls, 5_000);
+        if (!speedHeld) handler.postDelayed(hideControls, 5_000);
     }
 
     private Button button(LinearLayout parent, String text) {
@@ -258,6 +347,9 @@ public class RankedVodActivity extends AppCompatActivity {
         savePosition();
         handler.removeCallbacks(poll);
         handler.removeCallbacks(hideControls);
+        handler.removeCallbacks(startDoubleSpeed);
+        if (speedHeld && speedProxy != null) speedProxy.postMessage("restore");
+        speedProxy = null;
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();
