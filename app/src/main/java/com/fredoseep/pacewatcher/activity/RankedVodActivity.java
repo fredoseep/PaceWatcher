@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -198,7 +199,26 @@ public class RankedVodActivity extends AppCompatActivity {
         FrameLayout.LayoutParams shieldParams = new FrameLayout.LayoutParams(-1, -1);
         shieldParams.bottomMargin = dp(80);
         root.addView(touchShield, shieldParams);
+        GestureDetector doubleTapDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                handler.removeCallbacks(startDoubleSpeed);
+                if (speedHeld) return true;
+                int width = touchShield.getWidth();
+                if (width <= 0) return true;
+                if (e.getX() < width / 2f) {
+                    seekTo(positionMs - 10_000L);
+                    status.setText("−10 秒  (" + format(positionMs) + " / " + format(durationMs) + ")");
+                } else {
+                    seekTo(positionMs + 10_000L);
+                    status.setText("+10 秒  (" + format(positionMs) + " / " + format(durationMs) + ")");
+                }
+                showControls();
+                return true;
+            }
+        });
         touchShield.setOnTouchListener((v, event) -> {
+            doubleTapDetector.onTouchEvent(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     showControls();

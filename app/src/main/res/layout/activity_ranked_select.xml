@@ -6,7 +6,7 @@
     android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F3F5F8"
+    android:background="#12161E"
     tools:context=".activity.RankedSelectActivity">
 
     <EditText
@@ -17,9 +17,9 @@
         android:layout_marginTop="16dp"
         android:layout_marginEnd="8dp"
         android:hint="玩家名称"
-        android:textColor="#1F2937"
-        android:textColorHint="#6B7280"
-        android:backgroundTint="#4263A8"
+        android:textColor="#F3F4F6"
+        android:textColorHint="#9CA3AF"
+        android:backgroundTint="#5B7FD1"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
         android:inputType="textNoSuggestions"
@@ -50,9 +50,9 @@
         android:layout_marginEnd="16dp"
         android:text="今日榜一：点击获取"
         android:textAllCaps="false"
-        android:textColor="#FFFFFF"
+        android:textColor="#E5E7EB"
         android:textSize="14sp"
-        android:backgroundTint="#4263A8"
+        android:backgroundTint="#253659"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/ranked_search_edittext" />
@@ -102,7 +102,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
-            android:textColor="#222222"
+            android:textColor="#F3F4F6"
             android:textSize="22sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -115,7 +115,7 @@
         android:layout_marginStart="16dp"
         android:layout_marginTop="12dp"
         android:layout_marginEnd="16dp"
-        android:textColor="#666666"
+        android:textColor="#9CA3AF"
         android:textSize="14sp"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"

@@ -22,6 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -52,9 +53,9 @@ import java.util.Map;
 
 public class RankedSelectActivity extends AppCompatActivity {
     private static final String TAG = "RankedSelectActivity";
-    private static final int GREEN = Color.rgb(30, 125, 72);
-    private static final int RED = Color.rgb(190, 55, 55);
-    private static final int GRAY = Color.rgb(115, 120, 128);
+    private static final int GREEN = Color.rgb(74, 222, 128);
+    private static final int RED = Color.rgb(248, 113, 113);
+    private static final int GRAY = Color.rgb(156, 163, 175);
 
     private EditText searchBar;
     private Button searchBtn;
@@ -71,7 +72,7 @@ public class RankedSelectActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
+        EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT));
         setContentView(R.layout.activity_ranked_select);
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -158,12 +159,12 @@ public class RankedSelectActivity extends AppCompatActivity {
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(dp(12), dp(6), dp(8), dp(6));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
+            bg.setColor(Color.rgb(30, 36, 48));
             bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(1), Color.rgb(212, 218, 226));
+            bg.setStroke(dp(1), Color.rgb(55, 65, 81));
             chip.setBackground(bg);
 
-            TextView label = text(name, Color.rgb(31, 41, 55), 13);
+            TextView label = text(name, Color.rgb(229, 231, 235), 13);
             label.setSingleLine(true);
             label.setOnClickListener(v -> {
                 searchBar.setText(name);
@@ -172,7 +173,7 @@ public class RankedSelectActivity extends AppCompatActivity {
             });
             chip.addView(label);
 
-            TextView deleteBtn = text(" ×", Color.rgb(120, 128, 138), 15);
+            TextView deleteBtn = text(" ×", Color.rgb(156, 163, 175), 15);
             deleteBtn.setPadding(dp(6), 0, dp(4), 0);
             deleteBtn.setContentDescription("删除搜索记录 " + name);
             deleteBtn.setOnClickListener(v -> renderSearchHistory(SearchHistoryManager.removePlayer(this, name)));
@@ -283,7 +284,7 @@ public class RankedSelectActivity extends AppCompatActivity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.WHITE);
+        background.setColor(Color.rgb(28, 34, 46));
         background.setCornerRadius(dp(12));
         card.setBackground(background);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
@@ -293,7 +294,7 @@ public class RankedSelectActivity extends AppCompatActivity {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         card.addView(header);
-        TextView heading = text(day + "  ·  " + matches.length() + " 场", Color.rgb(45, 50, 58), 17);
+        TextView heading = text(day + "  ·  " + matches.length() + " 场", Color.rgb(243, 244, 246), 17);
         heading.setTypeface(null, Typeface.BOLD);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         JSONObject firstVod = earliestVod(matches, searchedUuid);
@@ -335,7 +336,7 @@ public class RankedSelectActivity extends AppCompatActivity {
             int otherColor = draw ? GRAY : searchedWon ? RED : GREEN;
 
             View divider = new View(this);
-            divider.setBackgroundColor(Color.rgb(235, 238, 242));
+            divider.setBackgroundColor(Color.rgb(45, 53, 68));
             LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
             dividerParams.topMargin = dp(10);
             dividerParams.bottomMargin = dp(10);
