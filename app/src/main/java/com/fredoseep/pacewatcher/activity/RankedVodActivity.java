@@ -249,12 +249,9 @@ public class RankedVodActivity extends AppCompatActivity {
         status.setText("正在加载 Twitch 播放器…");
         overlay.addView(status, new LinearLayout.LayoutParams(-1, dp(28)));
         LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER);
         overlay.addView(controls);
-        Button back = button(controls, "−10 秒");
         Button next = button(controls, "下一场");
-        Button forward = button(controls, "+10 秒");
-        back.setOnClickListener(v -> { seekTo(positionMs - 10_000); showControls(); });
-        forward.setOnClickListener(v -> { seekTo(positionMs + 10_000); showControls(); });
         next.setOnClickListener(v -> {
             Long point = markersMs.higher(positionMs + 1000L);
             if (point != null) seekTo(point);
@@ -273,10 +270,17 @@ public class RankedVodActivity extends AppCompatActivity {
                 + "video:'v" + videoId + "',parent:['localhost'],autoplay:false,time:'" + twitchTime(start) + "'});"
                 + "window.lastQualityCheck=0;window.lockHighestQuality=function(){try{"
                 + "var player=window.matchPlayer,qualities=player.getQualities();if(!qualities||!qualities.length)return;"
-                + "var best=qualities.indexOf('chunked')>=0?'chunked':null,bestScore=-1;"
-                + "if(!best){qualities.forEach(function(q){var m=/^(\\d+)p(\\d*)$/.exec(q);"
-                + "if(m){var score=Number(m[1])*1000+Number(m[2]||0);if(score>bestScore){best=q;bestScore=score;}}});}"
-                + "if(best&&player.getQuality()!==best)player.setQuality(best);"
+                + "var best=null,bestScore=-1;"
+                + "qualities.forEach(function(q){"
+                + "var id=typeof q==='string'?q:(q&&(q.group||q.name))||'';"
+                + "if(!id||id==='auto'||id==='audio_only')return;"
+                + "if(id==='chunked'){best='chunked';bestScore=1e12;return;}"
+                + "var m=/(\\d+)p(\\d*)/i.exec(id);"
+                + "var score=m?(Number(m[1])*1000+Number(m[2]||0)):(q&&q.height?Number(q.height)*1000:(q&&q.bitrate?Number(q.bitrate):0));"
+                + "if(score>bestScore){best=id;bestScore=score;}"
+                + "});"
+                + "var cur=player.getQuality();var curId=typeof cur==='string'?cur:(cur&&cur.group)||'';"
+                + "if(best&&curId!==best)player.setQuality(best);"
                 + "}catch(e){console.warn('无法设置 Twitch 最高画质',e);}};"
                 + "window.matchPlayer.addEventListener(Twitch.Player.READY,function(){window.matchReady=true;window.lockHighestQuality();});"
                 + "window.matchPlayer.addEventListener(Twitch.Player.PLAYING,window.lockHighestQuality);"
@@ -297,14 +301,38 @@ public class RankedVodActivity extends AppCompatActivity {
                         if (isMainFrame || sourceOrigin == null) return;
                         String data = message.getData();
                         if ("ready".equals(data)) {
-                            runOnUiThread(() -> speedProxy = replyProxy);
-                        } else if ("rate:2".equals(data) || "rate:restore".equals(data)) {
-                            android.util.Log.d("RankedVodActivity", "Twitch frame playback " + data);
+                            runOnUiThread(() -> {
+                                speedProxy = replyProxy;
+                                replyProxy.postMessage("lockQuality");
+                            });
+                        } else if ("rate:2".equals(data) || "rate:restore".equals(data)
+                                || (data != null && data.startsWith("quality:"))) {
+                            android.util.Log.d("RankedVodActivity", "Twitch frame " + data);
                         }
                     });
-            String script = "(function(){var previous=1;function locate(){var video=document.querySelector('video');"
+            String script = "(function(){"
+                    + "var HIGH_QUALITY=JSON.stringify({default:'chunked'});"
+                    + "function enforceQualityStorage(){"
+                    + "try{window.localStorage.setItem('video-quality',HIGH_QUALITY);}catch(e){}"
+                    + "}"
+                    + "try{"
+                    + "var origSetItem=Storage.prototype.setItem;"
+                    + "if(!window.__rankedQualityPatched){"
+                    + "window.__rankedQualityPatched=true;"
+                    + "Storage.prototype.setItem=function(k,v){"
+                    + "if(k==='video-quality'){try{var parsed=JSON.parse(v);if(!parsed||!parsed.default||parsed.default==='auto'){v=HIGH_QUALITY;}}catch(e){v=HIGH_QUALITY;}}"
+                    + "return origSetItem.call(this,k,v);"
+                    + "};"
+                    + "}"
+                    + "origSetItem.call(window.localStorage,'video-quality',HIGH_QUALITY);"
+                    + "}catch(e){}"
+                    + "var previous=1;function locate(){var video=document.querySelector('video');"
                     + "if(!video)return false;if(window.__rankedSpeedBound)return true;window.__rankedSpeedBound=true;"
-                    + "speedBridge.onmessage=function(event){var v=document.querySelector('video');if(!v)return;"
+                    + "enforceQualityStorage();"
+                    + "video.addEventListener('playing',enforceQualityStorage);"
+                    + "speedBridge.onmessage=function(event){"
+                    + "if(event.data==='lockQuality'){enforceQualityStorage();speedBridge.postMessage('quality:chunked');return;}"
+                    + "var v=document.querySelector('video');if(!v)return;"
                     + "if(event.data==='2'){previous=v.playbackRate;v.playbackRate=2;speedBridge.postMessage('rate:'+v.playbackRate);}"
                     + "else if(event.data==='restore'){v.playbackRate=previous;speedBridge.postMessage('rate:restore');}};"
                     + "speedBridge.postMessage('ready');return true;}"
@@ -312,7 +340,7 @@ public class RankedVodActivity extends AppCompatActivity {
                     + "observer.observe(document,{childList:true,subtree:true});}})();";
             WebViewCompat.addDocumentStartJavaScript(webView, script, origins);
         } catch (RuntimeException e) {
-            android.util.Log.w("RankedVodActivity", "无法安装 Twitch 子 frame 倍速脚本", e);
+            android.util.Log.w("RankedVodActivity", "无法安装 Twitch 子 frame 倍速与画质脚本", e);
         }
     }
 
