@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -34,13 +35,20 @@ import org.json.JSONObject;
 import java.util.List;
 import java.util.Locale;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class RankedVodActivity extends AppCompatActivity {
     public static final String EXTRA_VOD_URL = "vod_url";
     public static final String EXTRA_MARKERS = "markers";
+    private static final long PROGRESS_SAVE_INTERVAL_MS = 5_000L;
+    private static final long GLITCH_DROP_GUARD_THRESHOLD_MS = 15_000L;
+    private static final long GLITCH_NEAR_ZERO_MS = 2_000L;
+    private static final int CONFIRM_RESTART_POLLS = 4;
 
     private final TreeSet<Long> markersMs = new TreeSet<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
     private WebView webView;
     private MatchMarkerBar markerBar;
     private TextView status;
@@ -67,11 +75,19 @@ public class RankedVodActivity extends AppCompatActivity {
     private boolean initialPositionApplied;
     private String videoId;
     private long initialPositionMs;
-    private long lastSavedAt;
+    private long lastSavedPositionMs = -1;
     private long pendingSeekMs = -1;
     private long pendingSeekAt;
     private long positionMs;
     private long durationMs;
+    private int suspiciousZeroPolls;
+    private long lastSuspiciousMs = -1;
+    private final Runnable periodicSave = new Runnable() {
+        @Override public void run() {
+            savePositionAsync();
+            handler.postDelayed(this, PROGRESS_SAVE_INTERVAL_MS);
+        }
+    };
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (webView == null) return;
@@ -82,9 +98,10 @@ public class RankedVodActivity extends AppCompatActivity {
                         JSONObject progress = new JSONObject(json);
                         double p = progress.optDouble("p", 0);
                         double d = progress.optDouble("d", 0);
+                        boolean paused = progress.optBoolean("paused", true);
                         if (Double.isFinite(p) && Double.isFinite(d) && d > 0) {
                             playerReady = true;
-                            if (!progress.optBoolean("paused", true)) hasPlayed = true;
+                            if (!paused) hasPlayed = true;
                             if (hasPlayed && touchShield != null) touchShield.setVisibility(View.VISIBLE);
                             durationMs = (long) (d * 1000);
                             if (!initialPositionApplied) {
@@ -96,6 +113,8 @@ public class RankedVodActivity extends AppCompatActivity {
                             } else {
                                 long reportedMs = Math.max(0, (long) (p * 1000));
                                 if (pendingSeekMs >= 0) {
+                                    suspiciousZeroPolls = 0;
+                                    lastSuspiciousMs = -1;
                                     if (Math.abs(reportedMs - pendingSeekMs) <= 2000) {
                                         pendingSeekMs = -1;
                                         positionMs = reportedMs;
@@ -103,17 +122,28 @@ public class RankedVodActivity extends AppCompatActivity {
                                         pendingSeekMs = -1;
                                         positionMs = reportedMs;
                                     } // Twitch 尚未完成 seek：保留拖动目标，避免旧位置覆盖它。
+                                } else if (positionMs > GLITCH_DROP_GUARD_THRESHOLD_MS && reportedMs <= GLITCH_NEAR_ZERO_MS) {
+                                    // 防止 Twitch 播放器偶发回退到 0 覆盖已保存进度：需连续播放推进确认后才采信。
+                                    if (!paused && reportedMs > 0 && reportedMs > lastSuspiciousMs) {
+                                        suspiciousZeroPolls++;
+                                        lastSuspiciousMs = reportedMs;
+                                        if (suspiciousZeroPolls >= CONFIRM_RESTART_POLLS) {
+                                            suspiciousZeroPolls = 0;
+                                            lastSuspiciousMs = -1;
+                                            positionMs = reportedMs;
+                                        }
+                                    } else {
+                                        suspiciousZeroPolls = 0;
+                                        lastSuspiciousMs = reportedMs;
+                                    }
                                 } else {
+                                    suspiciousZeroPolls = 0;
+                                    lastSuspiciousMs = -1;
                                     positionMs = reportedMs;
                                 }
                             }
                             markerBar.update(positionMs, durationMs);
                             status.setText(format(positionMs) + " / " + format(durationMs));
-                            long now = android.os.SystemClock.elapsedRealtime();
-                            if (now - lastSavedAt >= 5000) {
-                                savePosition();
-                                lastSavedAt = now;
-                            }
                         }
                     }
                 } catch (Exception ignored) { }
@@ -148,7 +178,19 @@ public class RankedVodActivity extends AppCompatActivity {
         webView.getSettings().setDomStorageEnabled(true);
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                savePositionSync();
+                Toast.makeText(RankedVodActivity.this, "Twitch 播放器异常，已保存当前播放进度", Toast.LENGTH_SHORT).show();
+                if (webView != null) {
+                    webView.destroy();
+                    webView = null;
+                }
+                finish();
+                return true;
+            }
+        });
         installSpeedBridge(); // 必须在网页及 Twitch 子 frame 加载前安装
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         // 视频主体由透明层接收触摸；底部留给 Twitch 原生进度条与设置。
@@ -242,6 +284,7 @@ public class RankedVodActivity extends AppCompatActivity {
         // parent 必须与加载页面的域名一致。此 HTML 仅加载在本应用的 localhost 来源中。
         webView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
         handler.post(poll);
+        handler.postDelayed(periodicSave, PROGRESS_SAVE_INTERVAL_MS);
     }
 
     private void installSpeedBridge() {
@@ -303,15 +346,38 @@ public class RankedVodActivity extends AppCompatActivity {
         positionMs = clamped;
         pendingSeekMs = clamped;
         pendingSeekAt = android.os.SystemClock.elapsedRealtime();
+        suspiciousZeroPolls = 0;
+        lastSuspiciousMs = -1;
         markerBar.update(positionMs, durationMs);
         webView.evaluateJavascript("window.matchPlayer.seek(" + clamped / 1000.0 + ");", null);
-        savePosition();
+        savePositionAsync();
     }
 
-    private void savePosition() {
+    private void savePositionAsync() {
         if (!initialPositionApplied || videoId == null) return;
+        final String key = "vod_" + videoId;
+        final String timeKey = "vod_" + videoId + "_saved_at";
+        final long pos = positionMs;
+        if (pos == lastSavedPositionMs) return;
+        lastSavedPositionMs = pos;
+        if (!saveExecutor.isShutdown()) {
+            saveExecutor.execute(() -> getSharedPreferences("ranked_vod_progress", MODE_PRIVATE)
+                    .edit()
+                    .putLong(key, pos)
+                    .putLong(timeKey, System.currentTimeMillis())
+                    .commit());
+        }
+    }
+
+    private void savePositionSync() {
+        if (!initialPositionApplied || videoId == null) return;
+        long pos = positionMs;
+        lastSavedPositionMs = pos;
         getSharedPreferences("ranked_vod_progress", MODE_PRIVATE)
-                .edit().putLong("vod_" + videoId, positionMs).apply();
+                .edit()
+                .putLong("vod_" + videoId, pos)
+                .putLong("vod_" + videoId + "_saved_at", System.currentTimeMillis())
+                .commit();
     }
 
     private void showControls() {
@@ -339,15 +405,22 @@ public class RankedVodActivity extends AppCompatActivity {
     private int dp(float value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
 
     @Override protected void onPause() {
-        savePosition();
+        savePositionSync();
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        savePositionSync();
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
-        savePosition();
+        savePositionSync();
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(periodicSave);
         handler.removeCallbacks(hideControls);
         handler.removeCallbacks(startDoubleSpeed);
+        saveExecutor.shutdown();
         if (speedHeld && speedProxy != null) speedProxy.postMessage("restore");
         speedProxy = null;
         if (webView != null) {

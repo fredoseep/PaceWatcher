@@ -10,6 +10,7 @@ public class MyApplication extends Application {
         super.onCreate();
         appRepository = new AppRepository();
         appRepository.loadAsync();
+        DailyTopPlayerManager.ensureTodayRecordAsync(this, null);
     }
 
     public AppRepository getAppRepository(){

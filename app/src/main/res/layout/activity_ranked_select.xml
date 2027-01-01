@@ -23,6 +23,7 @@
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
         android:inputType="textNoSuggestions"
+        android:imeOptions="actionSearch"
         android:singleLine="true"
         android:textSize="16sp"
         app:layout_constraintEnd_toStartOf="@id/comfirm_searching_btn"
@@ -40,18 +41,54 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="@id/ranked_search_edittext" />
 
+    <Button
+        android:id="@+id/ranked_top_player_btn"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="16dp"
+        android:text="今日榜一：点击获取"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:backgroundTint="#4263A8"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/ranked_search_edittext" />
+
+    <HorizontalScrollView
+        android:id="@+id/ranked_history_scroll"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:scrollbars="none"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/ranked_top_player_btn">
+
+        <LinearLayout
+            android:id="@+id/ranked_history_container"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
     <LinearLayout
         android:id="@+id/ranked_player_header"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="12dp"
         android:layout_marginEnd="16dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/ranked_search_edittext">
+        app:layout_constraintTop_toBottomOf="@id/ranked_history_scroll">
 
         <ImageView
             android:id="@+id/ranked_avatar"

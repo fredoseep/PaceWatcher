@@ -11,9 +11,12 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -25,8 +28,10 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.fredoseep.pacewatcher.AppRepository;
+import com.fredoseep.pacewatcher.DailyTopPlayerManager;
 import com.fredoseep.pacewatcher.MyApplication;
 import com.fredoseep.pacewatcher.R;
+import com.fredoseep.pacewatcher.SearchHistoryManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -41,6 +46,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -52,10 +58,14 @@ public class RankedSelectActivity extends AppCompatActivity {
 
     private EditText searchBar;
     private Button searchBtn;
+    private Button topPlayerBtn;
+    private HorizontalScrollView historyScroll;
+    private LinearLayout historyContainer;
     private ImageView avatar;
     private TextView playerName;
     private TextView status;
     private LinearLayout dayList;
+    private DailyTopPlayerManager.TopPlayerRecord dailyTopRecord;
     private int requestVersion = 0;
 
     @Override
@@ -70,11 +80,110 @@ public class RankedSelectActivity extends AppCompatActivity {
         });
         searchBar = findViewById(R.id.ranked_search_edittext);
         searchBtn = findViewById(R.id.comfirm_searching_btn);
+        topPlayerBtn = findViewById(R.id.ranked_top_player_btn);
+        historyScroll = findViewById(R.id.ranked_history_scroll);
+        historyContainer = findViewById(R.id.ranked_history_container);
         avatar = findViewById(R.id.ranked_avatar);
         playerName = findViewById(R.id.ranked_player_name);
         status = findViewById(R.id.ranked_status);
         dayList = findViewById(R.id.ranked_day_list);
+
         searchBtn.setOnClickListener(v -> fetchGamePlayData(searchBar.getText().toString().trim()));
+        searchBar.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                fetchGamePlayData(searchBar.getText().toString().trim());
+                return true;
+            }
+            return false;
+        });
+
+        topPlayerBtn.setOnClickListener(v -> {
+            if (dailyTopRecord != null && !TextUtils.isEmpty(dailyTopRecord.nickname)) {
+                searchBar.setText(dailyTopRecord.nickname);
+                searchBar.setSelection(dailyTopRecord.nickname.length());
+                fetchGamePlayData(dailyTopRecord.nickname);
+            } else {
+                topPlayerBtn.setText("今日榜一：正在获取…");
+                DailyTopPlayerManager.fetchAndSaveAsync(this, record -> {
+                    updateTopPlayerButton(record);
+                    if (record != null && !TextUtils.isEmpty(record.nickname)) {
+                        searchBar.setText(record.nickname);
+                        searchBar.setSelection(record.nickname.length());
+                        fetchGamePlayData(record.nickname);
+                    }
+                });
+            }
+        });
+
+        updateTopPlayerButton(DailyTopPlayerManager.getSavedRecord(this));
+        DailyTopPlayerManager.ensureTodayRecordAsync(this, this::updateTopPlayerButton);
+        renderSearchHistory(SearchHistoryManager.getHistory(this));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateTopPlayerButton(DailyTopPlayerManager.getSavedRecord(this));
+        DailyTopPlayerManager.ensureTodayRecordAsync(this, this::updateTopPlayerButton);
+    }
+
+    private void updateTopPlayerButton(DailyTopPlayerManager.TopPlayerRecord record) {
+        if (isFinishing() || isDestroyed()) return;
+        dailyTopRecord = record;
+        if (record == null || TextUtils.isEmpty(record.nickname)) {
+            topPlayerBtn.setText("今日榜一：点击获取");
+            return;
+        }
+        String label = record.rank > 1
+                ? "今日榜一(顺延#" + record.rank + ")：" + record.nickname
+                : "今日榜一：" + record.nickname;
+        if (record.eloRate > 0) {
+            label += " (" + record.eloRate + " ELO)";
+        }
+        topPlayerBtn.setText(label);
+    }
+
+    private void renderSearchHistory(List<String> history) {
+        historyContainer.removeAllViews();
+        if (history == null || history.isEmpty()) {
+            historyScroll.setVisibility(View.GONE);
+            return;
+        }
+        historyScroll.setVisibility(View.VISIBLE);
+        for (String name : history) {
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(12), dp(6), dp(8), dp(6));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.WHITE);
+            bg.setCornerRadius(dp(16));
+            bg.setStroke(dp(1), Color.rgb(212, 218, 226));
+            chip.setBackground(bg);
+
+            TextView label = text(name, Color.rgb(31, 41, 55), 13);
+            label.setSingleLine(true);
+            label.setOnClickListener(v -> {
+                searchBar.setText(name);
+                searchBar.setSelection(name.length());
+                fetchGamePlayData(name);
+            });
+            chip.addView(label);
+
+            TextView deleteBtn = text(" ×", Color.rgb(120, 128, 138), 15);
+            deleteBtn.setPadding(dp(6), 0, dp(4), 0);
+            deleteBtn.setContentDescription("删除搜索记录 " + name);
+            deleteBtn.setOnClickListener(v -> renderSearchHistory(SearchHistoryManager.removePlayer(this, name)));
+            chip.addView(deleteBtn);
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.setMarginEnd(dp(8));
+            historyContainer.addView(chip, params);
+        }
     }
 
     private void fetchGamePlayData(String username) {
@@ -142,6 +251,7 @@ public class RankedSelectActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (version != requestVersion || isFinishing() || isDestroyed()) return;
                     searchBtn.setEnabled(true);
+                    renderSearchHistory(SearchHistoryManager.addPlayer(this, shownName));
                     playerName.setText(shownName);
                     playerName.setVisibility(View.VISIBLE);
                     status.setVisibility(View.GONE);
