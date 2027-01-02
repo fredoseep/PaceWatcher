@@ -43,6 +43,7 @@ public class RankedVodActivity extends AppCompatActivity {
     public static final String EXTRA_VOD_URL = "vod_url";
     public static final String EXTRA_MARKERS = "markers";
     private static final long PROGRESS_SAVE_INTERVAL_MS = 5_000L;
+    private static final long CONTROLS_SHOW_DURATION_MS = 3_333L;
     private static final long GLITCH_DROP_GUARD_THRESHOLD_MS = 15_000L;
     private static final long GLITCH_NEAR_ZERO_MS = 2_000L;
     private static final int CONFIRM_RESTART_POLLS = 4;
@@ -67,9 +68,6 @@ public class RankedVodActivity extends AppCompatActivity {
         }
         speedHeld = true;
         speedProxy.postMessage("2");
-        handler.removeCallbacks(hideControls);
-        status.setText("2× 快进中");
-        overlay.setVisibility(View.VISIBLE);
     };
     private boolean playerReady;
     private boolean hasPlayed;
@@ -199,7 +197,18 @@ public class RankedVodActivity extends AppCompatActivity {
         FrameLayout.LayoutParams shieldParams = new FrameLayout.LayoutParams(-1, -1);
         shieldParams.bottomMargin = dp(80);
         root.addView(touchShield, shieldParams);
-        GestureDetector doubleTapDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+        GestureDetector tapDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (!speedHeld) showControls();
+                return true;
+            }
+
             @Override
             public boolean onDoubleTap(MotionEvent e) {
                 handler.removeCallbacks(startDoubleSpeed);
@@ -208,20 +217,16 @@ public class RankedVodActivity extends AppCompatActivity {
                 if (width <= 0) return true;
                 if (e.getX() < width / 2f) {
                     seekTo(positionMs - 10_000L);
-                    status.setText("−10 秒  (" + format(positionMs) + " / " + format(durationMs) + ")");
                 } else {
                     seekTo(positionMs + 10_000L);
-                    status.setText("+10 秒  (" + format(positionMs) + " / " + format(durationMs) + ")");
                 }
-                showControls();
                 return true;
             }
         });
         touchShield.setOnTouchListener((v, event) -> {
-            doubleTapDetector.onTouchEvent(event);
+            tapDetector.onTouchEvent(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    showControls();
                     handler.postDelayed(startDoubleSpeed, ViewConfiguration.getLongPressTimeout());
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -230,7 +235,6 @@ public class RankedVodActivity extends AppCompatActivity {
                     if (speedHeld) {
                         speedHeld = false;
                         if (speedProxy != null) speedProxy.postMessage("restore");
-                        showControls();
                     }
                     return true;
                 default:
@@ -432,7 +436,7 @@ public class RankedVodActivity extends AppCompatActivity {
         if (overlay == null) return;
         overlay.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideControls);
-        if (!speedHeld) handler.postDelayed(hideControls, 5_000);
+        handler.postDelayed(hideControls, CONTROLS_SHOW_DURATION_MS);
     }
 
     private Button button(LinearLayout parent, String text) {
